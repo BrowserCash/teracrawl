@@ -3,7 +3,7 @@ import cors from '@fastify/cors';
 import { loadEnvNumber, loadEnvString } from './env.js';
 import { registerSerpRoutes } from './serp.js';
 import { registerCrawlRoutes } from './crawl.js';
-import { initPool, shutdownPool } from './pool.js';
+import { configurePool, closeAllSessions } from './pool.js';
 
 const DEBUG_LOG = process.env.DEBUG_LOG === '1' || process.env.DEBUG_LOG === 'true';
 
@@ -13,6 +13,12 @@ async function buildServer() {
 
   // Health check endpoint
   app.get('/health', async () => ({ ok: true }));
+
+  // Drain endpoint — closes local pool + all remote Browser.cash sessions
+  app.post('/drain', async (_req, reply) => {
+    const result = await closeAllSessions();
+    return reply.send({ ok: true, ...result });
+  });
 
   // Register route handlers
   await registerSerpRoutes(app);
@@ -31,24 +37,21 @@ async function main() {
   const HOST = loadEnvString('HOST', '0.0.0.0');
   const POOL_SIZE = loadEnvNumber('POOL_SIZE', 1);
 
-  // Pre-warm browser session pool
-  if (DEBUG_LOG) {
-    console.log(`[crawler] Pre-warming session pool (size=${POOL_SIZE})`);
-  }
-  await initPool(POOL_SIZE);
+  // Configure pool size (lazy — no sessions created until first scrape)
+  configurePool(POOL_SIZE);
 
   // Start server
   const app = await buildServer();
   await app.listen({ port: PORT, host: HOST });
   app.log.info(`Server listening on http://${HOST}:${PORT}`);
 
-  // Graceful shutdown
+  // Graceful shutdown — close pool + all remote sessions
   const shutdown = async () => {
     if (DEBUG_LOG) {
       console.log('[crawler] Shutting down...');
     }
     await app.close();
-    await shutdownPool();
+    await closeAllSessions();
     process.exit(0);
   };
 

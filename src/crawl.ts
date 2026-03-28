@@ -75,7 +75,7 @@ export async function registerCrawlRoutes(app: FastifyInstance): Promise<void> {
 
       const indexedQueue = urls.map((url, index) => ({ url, index }));
       const results: CrawlResult[] = new Array(urls.length);
-      const pool = getPool();
+      const pool = await getPool();
 
       while (indexedQueue.length > 0) {
         const { maxSize } = pool.stats();
@@ -182,7 +182,7 @@ export async function registerCrawlRoutes(app: FastifyInstance): Promise<void> {
       });
     }
 
-    const pool = getPool();
+    const pool = await getPool();
     const session = await pool.acquire();
     let hadError = false;
 
