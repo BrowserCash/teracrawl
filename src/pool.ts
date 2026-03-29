@@ -64,9 +64,16 @@ export function configurePool(size: number): void {
  */
 export async function shutdownPool(): Promise<void> {
   if (pool) {
-    await pool.shutdown();
-    pool = null;
-    poolInitPromise = null;
+    try {
+      await pool.shutdown();
+    } catch (err) {
+      if (DEBUG_LOG) {
+        console.error('[pool] Error during pool.shutdown():', err);
+      }
+    } finally {
+      pool = null;
+      poolInitPromise = null;
+    }
   }
 }
 
@@ -89,6 +96,9 @@ export async function closeAllSessions(): Promise<{ closed: number }> {
         `https://api.driver.dev/v1/browser/sessions?pageSize=100&page=${page}`,
         { headers: { Authorization: `Bearer ${BROWSER_API_KEY}` }, signal: listCtrl }
       );
+      if (!res.ok) {
+        throw new Error(`Session list failed: ${res.status} ${res.statusText}`);
+      }
       const data = await res.json() as {
         sessions?: Array<{ sessionId: string; status: string }>;
         totalPages?: number;
@@ -111,7 +121,7 @@ export async function closeAllSessions(): Promise<{ closed: number }> {
       }
 
       page++;
-    } while (page < totalPages);
+    } while (page <= totalPages);
   } catch (err) {
     if (DEBUG_LOG) {
       console.error('[pool] Error closing sessions via API:', err);
