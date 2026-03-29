@@ -15,7 +15,14 @@ async function buildServer() {
   app.get('/health', async () => ({ ok: true }));
 
   // Drain endpoint — closes local pool + all remote Browser.cash sessions
-  app.post('/drain', async (_req, reply) => {
+  const drainToken = process.env.DRAIN_TOKEN;
+  app.post('/drain', async (req, reply) => {
+    if (drainToken) {
+      const supplied = req.headers['x-drain-token'] as string | undefined;
+      if (!supplied || supplied !== drainToken) {
+        return reply.status(403).send({ error: 'forbidden' });
+      }
+    }
     const result = await closeAllSessions();
     return reply.send({ ok: true, ...result });
   });

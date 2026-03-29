@@ -15,10 +15,11 @@ export type { PooledSession };
 // Singleton pool instance
 let pool: SessionPool | null = null;
 let poolSize: number = 1;
-let poolInitialized = false;
+let poolInitPromise: Promise<void> | null = null;
 
 /**
- * Get the initialized pool instance (lazy — creates on first call)
+ * Get the initialized pool instance (lazy — creates on first call).
+ * Uses a single-flight promise so concurrent callers share one init.
  */
 export async function getPool(): Promise<SessionPool> {
   if (!pool) {
@@ -36,14 +37,18 @@ export async function getPool(): Promise<SessionPool> {
     });
   }
 
-  if (!poolInitialized) {
+  if (!poolInitPromise) {
     if (DEBUG_LOG) {
       console.log(`[pool] Lazy-initializing session pool (size=${poolSize})`);
     }
-    await pool.init();
-    poolInitialized = true;
+    poolInitPromise = pool.init().catch((err) => {
+      pool = null;
+      poolInitPromise = null;
+      throw err;
+    });
   }
 
+  await poolInitPromise;
   return pool;
 }
 
@@ -61,42 +66,52 @@ export async function shutdownPool(): Promise<void> {
   if (pool) {
     await pool.shutdown();
     pool = null;
-    poolInitialized = false;
+    poolInitPromise = null;
   }
 }
 
 /**
  * Close all active Browser.cash sessions via the REST API
  */
+const CLOSE_TIMEOUT_MS = 10_000;
+
 export async function closeAllSessions(): Promise<{ closed: number }> {
   await shutdownPool();
 
   let closed = 0;
   try {
-    for (let page = 0; page < 5; page++) {
+    let page = 0;
+    let totalPages = 1;
+
+    do {
+      const listCtrl = AbortSignal.timeout(CLOSE_TIMEOUT_MS);
       const res = await fetch(
         `https://api.driver.dev/v1/browser/sessions?pageSize=100&page=${page}`,
-        { headers: { Authorization: `Bearer ${BROWSER_API_KEY}` } }
+        { headers: { Authorization: `Bearer ${BROWSER_API_KEY}` }, signal: listCtrl }
       );
       const data = await res.json() as {
         sessions?: Array<{ sessionId: string; status: string }>;
         totalPages?: number;
       };
+      totalPages = data.totalPages ?? 1;
       const sessions = data.sessions ?? [];
       const active = sessions.filter((s) => s.status === 'active');
 
       for (const s of active) {
         try {
-          await fetch(
+          const delCtrl = AbortSignal.timeout(CLOSE_TIMEOUT_MS);
+          const delRes = await fetch(
             `https://api.driver.dev/v1/browser/session?sessionId=${s.sessionId}`,
-            { method: 'DELETE', headers: { Authorization: `Bearer ${BROWSER_API_KEY}` } }
+            { method: 'DELETE', headers: { Authorization: `Bearer ${BROWSER_API_KEY}` }, signal: delCtrl }
           );
-          closed++;
+          if (delRes.ok) {
+            closed++;
+          }
         } catch { /* ignore individual failures */ }
       }
 
-      if (page >= (data.totalPages ?? 1) - 1) break;
-    }
+      page++;
+    } while (page < totalPages);
   } catch (err) {
     if (DEBUG_LOG) {
       console.error('[pool] Error closing sessions via API:', err);

@@ -2,7 +2,8 @@ import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import type { Browser } from 'playwright-core';
 import { loadEnvNumber } from './env.js';
 import { runSerpQuery } from './serp.js';
-import { getPool } from './pool.js';
+import { getPool, type PooledSession } from './pool.js';
+import type { SessionPool } from '@browsercash/pool';
 import { CrawlResult, scrapeUrlWithFallback, isPdfUrl, isPdfSupportEnabled } from './scraper.js';
 import { createPerfLogger } from './perf.js';
 
@@ -182,11 +183,14 @@ export async function registerCrawlRoutes(app: FastifyInstance): Promise<void> {
       });
     }
 
-    const pool = await getPool();
-    const session = await pool.acquire();
+    let pool: SessionPool | null = null;
+    let session: PooledSession | null = null;
     let hadError = false;
 
     try {
+      pool = await getPool();
+      session = await pool.acquire();
+
       perf.beginStep('Scrape URL');
       const result = await scrapeUrlWithFallback(session.browser as Browser, url);
       perf.endStep('Scrape URL', { status: result.status });
@@ -207,7 +211,9 @@ export async function registerCrawlRoutes(app: FastifyInstance): Promise<void> {
         message,
       });
     } finally {
-      pool.release(session, hadError);
+      if (pool && session) {
+        pool.release(session, hadError);
+      }
     }
   });
 }
