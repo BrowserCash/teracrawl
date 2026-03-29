@@ -56,6 +56,10 @@ export async function getPool(): Promise<SessionPool> {
  * Configure pool size (call before first getPool)
  */
 export function configurePool(size: number): void {
+  if (pool || poolInitPromise) {
+    console.warn('[pool] configurePool called after pool initialization; size change ignored');
+    return;
+  }
   poolSize = size;
 }
 
@@ -113,18 +117,20 @@ export async function closeAllSessions(): Promise<{ closed: number }> {
       const sessions = data.sessions ?? [];
       const active = sessions.filter((s) => s.status === 'active');
 
-      for (const s of active) {
+      const deletePromises = active.map(async (s) => {
         try {
           const delCtrl = AbortSignal.timeout(CLOSE_TIMEOUT_MS);
           const delRes = await fetch(
             `https://api.driver.dev/v1/browser/session?sessionId=${s.sessionId}`,
             { method: 'DELETE', headers: { Authorization: `Bearer ${BROWSER_API_KEY}` }, signal: delCtrl }
           );
-          if (delRes.ok) {
-            closed++;
-          }
-        } catch { /* ignore individual failures */ }
-      }
+          return delRes.ok ? 1 : 0;
+        } catch {
+          return 0;
+        }
+      });
+      const results = await Promise.allSettled(deletePromises);
+      closed += results.reduce((sum, r) => sum + (r.status === 'fulfilled' ? r.value : 0), 0);
 
       page++;
     } while (page <= totalPages);
