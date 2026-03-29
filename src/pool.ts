@@ -83,7 +83,13 @@ export async function shutdownPool(): Promise<void> {
 const CLOSE_TIMEOUT_MS = 10_000;
 
 export async function closeAllSessions(): Promise<{ closed: number }> {
-  await shutdownPool();
+  try {
+    await shutdownPool();
+  } catch (err) {
+    if (DEBUG_LOG) {
+      console.error('[pool] shutdownPool failed, continuing with session cleanup:', err);
+    }
+  }
 
   let closed = 0;
   try {
