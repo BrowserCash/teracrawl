@@ -80,7 +80,7 @@ export async function closeAllSessions(): Promise<{ closed: number }> {
 
   let closed = 0;
   try {
-    let page = 0;
+    let page = 1;
     let totalPages = 1;
 
     do {
